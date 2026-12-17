@@ -18,9 +18,11 @@ GamePadServer is a game controller emulation service that runs on a Linux server
 
 ## Quick Start
 
+For WSL 2, follow the [experimental Bluetooth setup guide](deploy/wsl/README.md).
+
 ### Requirements
 
-- **Linux** (Raspberry Pi 4 recommended) -- The Switch backend uses a self-implemented Bluetooth HID stack (L2CAP + Switch Pro Controller protocol) via BlueZ D-Bus to emulate a virtual controller. **macOS and Windows are not supported.** The server can start on non-Linux systems, but creating controller connections will fail.
+- **Linux** (Raspberry Pi 4 recommended) -- The Switch backend uses a self-implemented Bluetooth HID stack (L2CAP + Switch Pro Controller protocol) via BlueZ D-Bus to emulate a virtual controller. **Native macOS and Windows are unsupported.** The server can start on non-Linux systems, but creating controller connections will fail.
 - Python 3.10+
 - Bluetooth adapter (for the Switch backend)
 - Root privileges (required for Bluetooth HID operations)
@@ -48,7 +50,7 @@ New machines require one-time system configuration before running:
 sudo ./deploy/setup-host.sh
 ```
 
-This installs the bluetoothd systemd override and patches `/etc/bluetooth/main.conf`. Idempotent -- safe to run multiple times.
+The script installs a systemd override for bluetoothd and updates the BlueZ configuration. You can run it again safely.
 
 ### Running
 
@@ -223,7 +225,7 @@ gamepadserver/
 │   └── constants.py         # Protocol constants, button maps, SPI templates
 ├── usb/                     # USB Gadget HID stack
 │   ├── gadget.py            # ConfigFS gadget setup + UDC bind/unbind
-│   ├── hid_device.py        # /dev/hidg0 read/write wrapper
+│   ├── hid_device.py        # USB HID gadget read/write wrapper
 │   ├── switch_protocol.py   # USB-only 0x80 handshake (extends BT protocol)
 │   └── constants.py         # VID/PID, HID report descriptor, USB cmd codes
 ├── backends/

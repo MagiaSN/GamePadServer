@@ -21,9 +21,11 @@ GamePadServer 是一个部署在 Linux 服务器（树莓派）上的游戏手�
 
 ## 快速开始
 
+WSL 2 用户请参阅[实验性蓝牙连接指南](WSL.md)。
+
 ### 环境要求
 
-- **Linux**（推荐 Raspberry Pi 4）— Switch 后端使用自研蓝牙 HID 协议栈（L2CAP + Switch Pro Controller 协议），通过 BlueZ D-Bus 模拟虚拟手柄，因此**不支持 macOS 和 Windows**。在非 Linux 系统上服务可以启动，但创建手柄连接会失败。
+- **Linux**（推荐 Raspberry Pi 4）— Switch 后端使用自研蓝牙 HID 协议栈（L2CAP + Switch Pro Controller 协议），通过 BlueZ D-Bus 模拟虚拟手柄，因此**不支持在 macOS 和 Windows 上原生运行蓝牙后端**。在非 Linux 系统上服务可以启动，但创建手柄连接会失败。
 - Python 3.10+
 - 蓝牙适配器（Switch 蓝牙后端）
 - 需要 root 权限（蓝牙 HID 操作需管理 BlueZ）
@@ -51,7 +53,7 @@ pip install -r requirements.txt
 sudo ./deploy/setup-host.sh
 ```
 
-此脚本安装 bluetoothd systemd 覆盖配置并修改 `/etc/bluetooth/main.conf`。该脚本是幂等的，可安全重复执行。
+此脚本为 bluetoothd 安装 systemd 覆盖配置，并更新 BlueZ 配置，可安全重复执行。
 
 ### 启动
 
@@ -226,7 +228,7 @@ gamepadserver/
 │   └── constants.py         # 协议常量、按键映射、SPI 模板
 ├── usb/                     # USB Gadget HID 协议栈
 │   ├── gadget.py            # ConfigFS gadget 配置 + UDC 绑定/解绑
-│   ├── hid_device.py        # /dev/hidg0 读写封装
+│   ├── hid_device.py        # USB HID Gadget 读写封装
 │   ├── switch_protocol.py   # USB 专用 0x80 握手（扩展自蓝牙协议）
 │   └── constants.py         # VID/PID、HID report descriptor、USB 命令码
 ├── backends/
