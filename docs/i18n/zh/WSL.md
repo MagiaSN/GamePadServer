@@ -36,6 +36,17 @@ bash deploy/wsl/switch.sh
 bash deploy/wsl/switch.sh stop
 ```
 
+## 可选的局域网访问
+
+如果 WSL 使用 NAT，可改用以下命令启动，按提示输入 Windows 局域网网卡的私有 IPv4 地址。所有能访问服务的设备都可以直接控制 Switch，无需身份验证。请仅在可信网络中启用。
+
+```bash
+read -rp 'Windows LAN IPv4 address: ' LAN_ADDRESS
+bash deploy/wsl/switch.sh lan "$LAN_ADDRESS"
+```
+
+此模式监听 WSL 的所有 IPv4 接口，将 Windows 局域网端口转发至 WSL，并添加限定网卡和子网的临时防火墙规则。停止时脚本会清理转发和规则。意外关机后，可在管理员 Windows 终端中使用 `netsh interface portproxy show v4tov4` 检查残留的转发。
+
 ## 可选配置
 
 可在启动前设置环境变量，也可在 XDG 用户配置目录的 `gamepadserver` 子目录下创建私有配置文件 `wsl.conf`。每行采用 `KEY=value` 格式。环境变量优先，脚本不会执行文件里的 Shell 表达式。指定不同的 USB 编号时，脚本会跳过原设备的辅助程序，除非你在环境变量中明确指定辅助程序。

@@ -1,5 +1,6 @@
 """Verify a real Bluetooth connection using the running GamePadServer API."""
 import json
+import sys
 import time
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -17,7 +18,7 @@ def api(path, body=None):
         return json.load(response)
 
 
-def connect():
+def connect(lan_host: str = ""):
     adapters = api("/system/adapters")["adapters"]
     if not any(a["name"] == "hci0" and a["status"] == "up" for a in adapters):
         raise RuntimeError(f"No active hci0: {adapters}")
@@ -35,6 +36,8 @@ def connect():
             if state["state"] == "connected":
                 print("Controller still connected 10 seconds after neutral input.")
                 print(f"http://127.0.0.1:8080/?controller={controller['id']}")
+                if lan_host:
+                    print(f"http://{lan_host}:8080/?controller={controller['id']}")
                 return
         if state["state"] != "connecting":
             raise RuntimeError(state.get("error") or state["state"])
@@ -43,4 +46,4 @@ def connect():
 
 
 if __name__ == "__main__":
-    connect()
+    connect(*sys.argv[1:])

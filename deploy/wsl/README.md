@@ -36,6 +36,17 @@ Use `bash deploy/wsl/switch.sh status` to inspect the session. Run the following
 bash deploy/wsl/switch.sh stop
 ```
 
+## Optional LAN access
+
+With WSL NAT, use the following command **instead of** the default start command. Enter the private IPv4 address of the Windows LAN interface. Any device that can reach the service can control the Switch without authentication. Use this mode only on a trusted network.
+
+```bash
+read -rp 'Windows LAN IPv4 address: ' LAN_ADDRESS
+bash deploy/wsl/switch.sh lan "$LAN_ADDRESS"
+```
+
+This mode listens on all WSL IPv4 interfaces. It forwards the Windows LAN port to WSL and adds a temporary firewall rule scoped to the selected interface and subnet. The stop command removes both. After an unexpected shutdown, check `netsh interface portproxy show v4tov4` in an elevated Windows terminal for stale forwarding entries.
+
 ## Optional settings
 
 Set these environment variables before launch. To reuse settings privately, store literal `KEY=value` lines in the GamePadServer user configuration file named `wsl.conf` under the `gamepadserver` directory of the XDG configuration home. Environment variables take precedence. Selecting a different USB ID skips the saved helper unless you explicitly set a helper in the environment. The launcher does not evaluate shell expressions in the file.

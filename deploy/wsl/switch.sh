@@ -24,6 +24,7 @@ python=${GAMEPAD_PYTHON:-"${VIRTUAL_ENV:-$PWD/.venv}/bin/python"}
 unit=gamepadserver-bt
 runtime=/run/gamepadserver-wsl
 host=127.0.0.1
+lan=
 override=/run/systemd/system/bluetooth.service.d/gamepadserver-wsl.conf
 fail() { echo "$*" >&2; exit 1; }
 root() { wsl.exe -d "$WSL_DISTRO_NAME" -u root -- "$@"; }
@@ -35,9 +36,20 @@ local_server() {
     systemd-run --user --collect --unit=gamepadserver --working-directory="$PWD" \
         --setenv=GAMEPAD_HOST=127.0.0.1 "$python" -m gamepadserver
 }
+lan_proxy() {
+    local action=$1 address=${2:-} target=${3:-} script
+    if [[ $action == remove ]]; then read -r address target < "$runtime/lan" || return 1; fi
+    [[ $address =~ ^[0-9.]+$ && $target =~ ^[0-9.]+$ ]] || return 1
+    script=$(cat deploy/wsl/lan.ps1) || return 1
+    powershell.exe -NoProfile -NonInteractive -Command \
+        "& { $script } '$action' '$address' '$target'"
+}
 release() {
     [[ -d $runtime ]] || return 0
     if systemctl is-active --quiet "$unit"; then root systemctl stop "$unit"; fi
+    if [[ -f $runtime/lan ]]; then
+        if lan_proxy remove; then root unlink "$runtime/lan"; else echo "Windows LAN cleanup failed" >&2; fi
+    fi
     if [[ -e $runtime/bound ]]; then
         if [[ $(device) == *Attached* ]]; then
             # Give the driver a chance to shut down the radio before detaching.
@@ -58,6 +70,7 @@ release() {
     root systemctl restart bluetooth
     if [[ -e $runtime/restore ]]; then local_server; root unlink "$runtime/restore"; fi
     root rm -f "$runtime/main.conf"
+    [[ ! -e $runtime/lan ]] || return 1
     root rm -f "$runtime/usb-id"
     root rmdir "$runtime"
     echo "WSL Bluetooth session ended."
@@ -77,8 +90,17 @@ case ${1:-connect} in
         if [[ -e $runtime/helper ]]; then helper=$(cat "$runtime/helper"); fi
         release
         exit 0 ;;
+    lan)
+        lan=${2:-}
+        python3 -c '
+import ipaddress, sys
+address = ipaddress.IPv4Address(sys.argv[1])
+sys.exit(not any(address in ipaddress.IPv4Network(net) for net in
+                 ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))' "$lan" ||
+            fail "Specify a private Windows LAN IPv4 address."
+        host=0.0.0.0 ;;
     connect) ;;
-    *) fail "Usage: $0 [connect|status|stop]" ;;
+    *) fail "Usage: $0 [connect|lan WINDOWS_IPV4|status|stop]" ;;
 esac
 [[ -n ${WSL_DISTRO_NAME:-} && $EUID != 0 ]] || fail "Run as the WSL project user."
 [[ $id_usb =~ ^[[:xdigit:]]{4}:[[:xdigit:]]{4}$ ]] ||
@@ -150,6 +172,13 @@ for _ in {1..60}; do
     sleep 1
 done
 curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:8080/health >/dev/null || fail "Server startup timed out."
+if [[ -n $lan ]]; then
+    target=$(ip -4 route get "$lan" | awk '{for(i=1;i<=NF;i++) if ($i=="src") print $(i+1)}')
+    lan_proxy check "$lan" "$target" || fail "Check Windows LAN settings."
+    printf '%s %s\n' "$lan" "$target" | root tee "$runtime/lan" >/dev/null
+    lan_proxy add "$lan" "$target"
+    curl.exe --noproxy '*' -fsS --retry 4 --retry-connrefused --max-time 5 "http://$lan:8080/health" >/dev/null
+fi
 if [[ -n $helper ]]; then
     printf '%s\n' "$helper" | root tee "$runtime/helper" >/dev/null
     adapter_step prepare
@@ -180,6 +209,6 @@ while (( SECONDS < deadline )); do
 done
 (( ready )) || fail "USB/IP or Bluetooth initialization failed. Check journalctl -k."
 adapter_step ready
-"$python" deploy/wsl/connect.py || { journalctl -u "$unit" -n 35 --no-pager; exit 1; }
+"$python" deploy/wsl/connect.py "$lan" || { journalctl -u "$unit" -n 35 --no-pager; exit 1; }
 trap - EXIT
 echo "Run $0 stop to return the adapter to Windows."

@@ -43,3 +43,9 @@ def test_early_disconnect_is_not_success(monkeypatch, capsys):
     with pytest.raises(RuntimeError, match="link lost"):
         connect.connect()
     assert "?controller" not in capsys.readouterr().out
+
+
+def test_lan_link_uses_assigned_controller_id(monkeypatch, capsys):
+    simulate(monkeypatch, HCI, CREATED, CONNECTED, {}, CONNECTED)
+    connect.connect("console.example")
+    assert "http://console.example:8080/?controller=7" in capsys.readouterr().out
