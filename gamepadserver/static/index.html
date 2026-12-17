@@ -212,14 +212,36 @@ async function connectController() {
       body: JSON.stringify({ platform, transport }),
     });
     if (!res.ok) { alert('Failed to create controller'); return; }
-    const data = await res.json();
-    controllerId = data.id;
-    setStatus(data.state);
-    document.getElementById('btn-connect').disabled = true;
-    document.getElementById('btn-disconnect').disabled = false;
-    startStatusPoll();
-    openWebSocket();
+    useController(await res.json());
   } catch (e) { alert('Error: ' + e.message); }
+}
+
+function useController(data) {
+  controllerId = data.id;
+  document.getElementById('platform').value = data.platform;
+  document.getElementById('transport').value = data.transport;
+  updateFaceButtons();
+  setStatus(data.state, data.error);
+  document.getElementById('btn-connect').disabled = true;
+  document.getElementById('btn-disconnect').disabled = false;
+  startStatusPoll();
+  openWebSocket();
+}
+
+// Reuse the controller selected by the URL without creating a second one.
+async function loadController() {
+  const id = new URLSearchParams(location.search).get('controller');
+  if (!id || !/^\d+$/.test(id)) return;
+  const button = document.getElementById('btn-connect');
+  button.disabled = true;
+  try {
+    const res = await fetch(`${API}/controllers/${id}`);
+    if (!res.ok) throw new Error('Controller unavailable');
+    useController(await res.json());
+  } catch (e) {
+    setStatus('error', e.message);
+    button.disabled = false;
+  }
 }
 
 async function disconnectController() {
@@ -234,9 +256,9 @@ async function disconnectController() {
   document.getElementById('btn-disconnect').disabled = true;
 }
 
-function setStatus(state) {
+function setStatus(state, error) {
   const badge = document.getElementById('status-badge');
-  badge.textContent = state.charAt(0).toUpperCase() + state.slice(1);
+  badge.textContent = state.charAt(0).toUpperCase() + state.slice(1) + (error ? ' — ' + error : '');
   badge.className = 'status ' + state;
 }
 
@@ -246,7 +268,7 @@ function startStatusPoll() {
     if (controllerId === null) return;
     try {
       const res = await fetch(`${API}/controllers/${controllerId}`);
-      if (res.ok) { const d = await res.json(); setStatus(d.state); }
+      if (res.ok) { const d = await res.json(); setStatus(d.state, d.error); }
     } catch {}
   }, 2000);
 }
@@ -363,6 +385,7 @@ function initStick(side) {
 updateFaceButtons();
 initStick('left');
 initStick('right');
+loadController();
 </script>
 </body>
 </html>
