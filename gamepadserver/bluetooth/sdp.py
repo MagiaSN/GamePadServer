@@ -181,6 +181,7 @@ class SDPService:
         self._listen_ctrl = ctrl_server
         self._listen_itr = itr_server
 
+        ctrl_sock = None
         try:
             ctrl_server.settimeout(timeout)
             itr_server.settimeout(timeout)
@@ -202,13 +203,17 @@ class SDPService:
             log.info("Interrupt channel connected from %s", itr_info)
 
             log.info("Both L2CAP channels connected")
-            return ctrl_sock, itr_sock
+            channels = ctrl_sock, itr_sock
+            ctrl_sock = None  # ownership transferred to the caller
+            return channels
 
         except socket.timeout:
             raise RuntimeError(
                 f"Timeout waiting for Switch connection ({timeout:.0f}s)"
             )
         finally:
+            if ctrl_sock is not None:
+                ctrl_sock.close()
             # Close listening sockets (we don't need them after accept)
             for s in (ctrl_server, itr_server):
                 try:

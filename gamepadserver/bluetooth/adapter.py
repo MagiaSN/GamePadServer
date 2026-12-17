@@ -1,13 +1,12 @@
 """BlueZ Bluetooth adapter management via subprocess.
 
-Uses hciconfig (for device class / name) and bluetoothctl (for power /
-discoverable / pairable) since dbus-python may not be available on
-Python 3.12+.
+Uses BlueZ utilities to configure the adapter and verify its state.
 """
 
 from __future__ import annotations
 
 import logging
+import platform
 import subprocess
 
 from .constants import DEVICE_CLASS, DEVICE_NAME
@@ -37,8 +36,6 @@ class BluetoothAdapter:
 
         # Discoverable + pairable first (BlueZ may reset class on these)
         self._hci("piscan")
-
-        # Then set class and name (after piscan so they aren't overwritten)
         self._hci("class", DEVICE_CLASS)
         self._hci("name", DEVICE_NAME)
 
@@ -48,17 +45,18 @@ class BluetoothAdapter:
             log.warning("Device class reset to %s, retrying…", current)
             self._hci("class", DEVICE_CLASS)
 
-        # Force the kernel IO Capability to NoInputNoOutput.  The D-Bus
-        # Agent1 declares this too, but on BlueZ 5.82 / Pi 5 that value
-        # is not propagated into the IO Capability Reply for inbound
-        # SSP — bluetoothd sends the kernel default (DisplayYesNo), the
-        # Switch then sees a "wrong" peer, never enables encryption,
-        # and drops the link ~3 s after pairing.  Idempotent on Pi 3B,
-        # required on Pi 5.  See .claude/docs/bluetooth/pitfalls.md.
+        # Some BlueZ versions do not propagate the agent capability to
+        # incoming pairing requests. Set it explicitly to enable encryption.
         self._set_kernel_io_cap_no_io()
 
-        log.info("Adapter %s ready  class=%s  name=%s",
+        log.info("Configured adapter %s  class=%s  name=%s",
                  self.device, DEVICE_CLASS, DEVICE_NAME)
+
+    def reapply_device_class(self) -> None:
+        """BlueZ may reset the class while registering the HID profile."""
+        self._hci("class", DEVICE_CLASS)
+        self._hci("piscan")
+        self._hci("class", DEVICE_CLASS)
 
     def teardown(self) -> None:
         """Restore adapter to its pre-setup state."""
@@ -70,7 +68,7 @@ class BluetoothAdapter:
         log.info("Adapter %s restored", self.device)
 
     def get_address(self) -> str:
-        """Return the BD address of the adapter (e.g. 'B8:27:EB:52:0C:A4')."""
+        """Return the Bluetooth address of the adapter."""
         out = self._hci_output()
         for line in out.splitlines():
             if "BD Address:" in line:
@@ -93,32 +91,33 @@ class BluetoothAdapter:
                 self._original_name = line.split("'")[1]
 
     def _read_class(self) -> str | None:
-        out = self._hci_output()
-        # hciconfig prints something like "Class: 0x002508"
-        # but the detailed output (-a) has it on a different line
+        out = self._hci_output("-a")
         for line in out.splitlines():
-            for tok in line.split():
-                if tok.startswith("0x") and len(tok) >= 8:
-                    return tok
+            if line.strip().startswith("Class:"):
+                return line.partition(":")[2].strip()
         return None
 
     def _hci(self, *args: str) -> None:
-        cmd = ["hciconfig", self.device, *args]
-        log.debug("run: %s", " ".join(cmd))
-        subprocess.run(cmd, capture_output=True, timeout=10, check=False)
+        self._hci_output(*args)
 
     def _hci_output(self, *extra: str) -> str:
         cmd = ["hciconfig", self.device, *extra]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10,
-                           check=False)
+        log.debug("run: %s", " ".join(cmd))
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        except FileNotFoundError as exc:
+            raise RuntimeError("hciconfig not found. Install the BlueZ tools for your distribution.") from exc
+        if r.returncode:
+            detail = r.stderr.strip() or r.stdout.strip() or f"exit {r.returncode}"
+            if "No such device" in detail and "microsoft" in platform.release().lower():
+                detail += ". Attach the Bluetooth adapter to WSL with usbipd."
+            raise RuntimeError(f"{' '.join(cmd)} failed: {detail}")
         return r.stdout
 
     def _set_kernel_io_cap_no_io(self) -> None:
         """Set kernel IO Capability to NoInputNoOutput for this adapter.
 
-        Best-effort: warns and continues on any error.  Older BlueZ
-        (e.g. Pi 3B / BlueZ 5.55) may still work via the Agent1
-        capability alone, so a failure here is not fatal.
+        Fall back to the BlueZ agent when the management command fails.
         """
         if self.device.startswith("hci") and self.device[3:].isdigit():
             index = int(self.device[3:])

@@ -5,16 +5,12 @@ from __future__ import annotations
 import asyncio
 import errno as _errno
 import logging
-import subprocess
 import threading
 import time
 
 from gamepadserver.bluetooth.adapter import BluetoothAdapter
 from gamepadserver.bluetooth.agent import BlueZAgent
-from gamepadserver.bluetooth.constants import (
-    DEVICE_CLASS,
-    SWITCH_CONNECTION_TIMEOUT_SECONDS,
-)
+from gamepadserver.bluetooth.constants import SWITCH_CONNECTION_TIMEOUT_SECONDS
 from gamepadserver.bluetooth.l2cap import L2CAPConnection, connect_outbound
 from gamepadserver.bluetooth.paired import list_paired_switches, unpair
 from gamepadserver.bluetooth.sdp import SDPService
@@ -101,6 +97,8 @@ class SwitchBackend(GamepadBackend):
             self._state = ControllerState.CONNECTED
         except Exception:
             self._state = ControllerState.ERROR
+            # A failed handshake must not keep the HID sockets open on retry.
+            await loop.run_in_executor(None, self._disconnect_sync)
             raise
 
     async def disconnect(self) -> None:
@@ -169,19 +167,10 @@ class SwitchBackend(GamepadBackend):
         self._sdp.register()
 
         # 4. Re-apply device class (bluetoothd resets it during RegisterProfile)
-        dev = self._adapter.device
-        for cmd in [
-            ["hciconfig", dev, "class", DEVICE_CLASS],
-            ["hciconfig", dev, "piscan"],
-            ["hciconfig", dev, "class", DEVICE_CLASS],
-        ]:
-            subprocess.run(cmd, capture_output=True, timeout=5, check=False)
+        self._adapter.reapply_device_class()
         logger.info("Device class re-applied")
 
-        # 5. Establish L2CAP channels.  If Pi already has a bond record
-        #    for a Switch, the Switch will only do "dedicated bonding"
-        #    on inbound connects and never open PSM 17/19 — so we must
-        #    dial out instead (reconnect path).  See TASK_RECONNECT.md.
+        # 5. Prefer an outbound connection for a previously paired console.
         ctrl_sock, itr_sock, switch_addr = self._open_l2cap(bd_addr)
         self._conn = L2CAPConnection(ctrl_sock, itr_sock,
                                      client_address=switch_addr)
@@ -227,12 +216,12 @@ class SwitchBackend(GamepadBackend):
                 # ECONNREFUSED / ECONNRESET ⇒ Switch is reachable but
                 # actively refused us, i.e. its side of the bond is
                 # gone (user picked "Disconnect" on the Switch).  Drop
-                # the Pi-side bond so the inbound SSP that follows
+                # the local bond so the inbound SSP that follows
                 # isn't blocked by a half-bond — see paired.unpair().
                 if errno in (_errno.ECONNREFUSED, _errno.ECONNRESET):
                     logger.warning(
                         "Reconnect to %s refused (%s) — Switch-side bond is "
-                        "likely gone; removing Pi-side bond and falling back "
+                        "likely gone; removing local bond and falling back "
                         "to listen path.", mac, _errno_name(errno),
                     )
                     unpair(mac)

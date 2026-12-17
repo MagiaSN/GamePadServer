@@ -11,9 +11,7 @@ The sockets are obtained either from:
 from __future__ import annotations
 
 import errno as _errno
-import fcntl
 import logging
-import os
 import socket
 
 from .constants import (
@@ -42,10 +40,7 @@ class L2CAPConnection:
         self.ctrl = ctrl
         self.itr = itr
         self.client_address = client_address
-        # Set interrupt socket to non-blocking for recv during protocol loop
-        fcntl.fcntl(self.itr.fileno(), fcntl.F_SETFL, os.O_NONBLOCK)
-        # Diagnostic: log peer-FIN / recv OSError once, not on every poll.
-        self._peer_closed_logged = False
+        self.itr.setblocking(False)
 
     # ------------------------------------------------------------------
     # Data transfer (interrupt channel)
@@ -56,32 +51,18 @@ class L2CAPConnection:
         self.itr.sendall(data)
 
     def recv(self, bufsize: int = 128) -> bytes | None:
-        """Non-blocking receive from the interrupt channel.
+        """Return None only when polling an open channel without pending data.
 
-        Returns None if no data is available, the peer has closed, or the
-        socket raised an OSError.  The first peer-close / OSError event is
-        logged exactly once so we can later correlate with the keep-alive
-        send that fails next.
+        Preserve the first socket error (e.g. ETIMEDOUT). Sending another
+        report after a failed read can mask it with ENOTCONN.
         """
         try:
             data = self.itr.recv(bufsize)
-            if data:
-                return data
-            # recv returned b"" → peer sent FIN on the interrupt channel.
-            if not self._peer_closed_logged:
-                log.warning("peer closed itr channel (recv returned EOF)")
-                self._peer_closed_logged = True
-            return None
         except BlockingIOError:
             return None
-        except OSError as exc:
-            if not self._peer_closed_logged:
-                name = _errno.errorcode.get(exc.errno, "?") if exc.errno else "?"
-                log.warning(
-                    "itr recv OSError errno=%s(%s): %s", name, exc.errno, exc,
-                )
-                self._peer_closed_logged = True
-            return None
+        if not data:
+            raise ConnectionResetError(_errno.ECONNRESET, "Switch closed the interrupt channel")
+        return data
 
     # ------------------------------------------------------------------
     # Cleanup

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 
 from fastapi import APIRouter
@@ -25,12 +26,11 @@ async def list_adapters():
         )
         current: dict | None = None
         for line in result.stdout.splitlines():
-            line = line.strip()
-            if line and not line.startswith(" ") and ":" in line:
+            header = re.match(r"^(hci\d+):", line)
+            if header:
                 if current:
                     adapters.append(current)
-                name = line.split(":")[0]
-                current = {"name": name, "address": "", "status": ""}
+                current = {"name": header[1], "address": "", "status": ""}
             elif current:
                 if "BD Address:" in line:
                     parts = line.split("BD Address:")[1].strip().split()
